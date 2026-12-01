@@ -18,14 +18,15 @@ function setup({delay=false}={}){
 test('multiple photos stay independent, share linked previews, and saving one leaves the other open',async()=>{
  const t=setup();await t.api.open(t.a.c);await t.api.open(t.b.c);
  t.mounted[0].options.onChange({src:'arrow'});t.mounted[1].options.onChange({src:'circle'});
+ assert.deepEqual(t.photos.map(p=>p.src),['original-1','original-2']);t.api.flushAll();
  assert.deepEqual(t.photos.map(p=>p.src),['arrow','circle']);assert.equal(t.linked.img.src,'arrow');assert.equal(t.r.status,'draft');assert.equal(t.changes,2);
  await t.api.activate(t.a.c,'save');assert.equal(t.saves,1);assert.equal(t.a.panel.hidden,true);assert.equal(t.b.panel.hidden,false);assert.equal(t.mounted[1].disposed,0);
- await t.api.activate(t.b.c,'undo');assert.equal(t.photos[1].src,'undo-result');assert.equal(t.photos[0].src,'arrow');
+ await t.api.activate(t.b.c,'undo');t.api.flushAll();assert.equal(t.photos[1].src,'undo-result');assert.equal(t.photos[0].src,'arrow');
 });
 test('opening the same photo in the other report view retires its old writer',async()=>{
  const t=setup();await t.api.open(t.a.c);t.mounted[0].options.onChange({src:'arrow'});await t.api.open(t.linked.c);
  assert.equal(t.mounted[0].disposed,1);assert.equal(t.a.panel.hidden,true);assert.equal(t.mounted[1].options.src,'arrow');
- t.mounted[0].options.onChange({src:'stale'});assert.equal(t.photos[0].src,'arrow');t.mounted[1].options.onChange({src:'new'});assert.equal(t.photos[0].src,'new');
+ t.mounted[0].options.onChange({src:'stale'});assert.equal(t.photos[0].src,'arrow');t.mounted[1].options.onChange({src:'new'});t.api.flushAll();assert.equal(t.photos[0].src,'new');
 });
 test('opening Edit Note flushes that finding before the draft can be cloned',async()=>{
  const t=setup();await t.api.open(t.a.c);await t.api.open(t.b.c);t.mounted[0].flush=()=>t.mounted[0].options.onChange({src:'finished-text'});
@@ -46,4 +47,15 @@ test('deleted notes and replaced photo records cannot receive stale editor write
 });
 test('opening and closing an unchanged photo does not rewrite or recompress it',async()=>{
  const t=setup();await t.api.open(t.a.c);await t.api.activate(t.a.c,'save');assert.equal(t.photos[0].src,'original-1');assert.equal(t.changes,0);
+});
+
+test('report gestures defer JPEG creation until saving, and saved Undo metadata reopens in linked views',async()=>{
+ const t=setup();await t.api.open(t.a.c);let encodes=0;
+ const model={src:'original-1',width:640,height:360,turns:0,shapes:[{type:'arrow',x1:10,y1:10,x2:100,y2:100}]},history=[{turns:0,shapes:[]}];
+ t.mounted[0].options.onChange({model,history,get src(){encodes++;return 'arrow';}});
+ assert.equal(encodes,0);assert.equal(t.photos[0].src,'original-1');
+ t.api.flushAll();assert.equal(encodes,1);assert.equal(t.mounted[0].flushed,0);assert.equal(t.photos[0].editor.model.src,'original-1');assert.equal(t.photos[0].editor.history.length,1);assert.equal(t.linked.img.src,'arrow');
+ t.api.flushAll();assert.equal(encodes,1);
+ await t.api.activate(t.a.c,'save');await t.api.open(t.linked.c);
+ assert.deepEqual(t.mounted[1].options.pending,model);assert.deepEqual(t.mounted[1].options.undoHistory,history);assert.equal(t.mounted[1].options.renderedSrc,'arrow');assert.equal(t.linked.buttons.get('undo').disabled,false);
 });

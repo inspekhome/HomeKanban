@@ -43,6 +43,11 @@
   fitGroup(s,m);
  }
  function model(src,width,height){return {src,width,height,turns:0,shapes:[]};}
+ // Undo needs geometry, not another serialized copy of the original photograph.
+ const snapshot=m=>({turns:m.turns,shapes:m.shapes.map(s=>({...s}))});
+ const copyModel=m=>({src:m.src,width:m.width,height:m.height,...snapshot(m)});
+ const restore=(m,s)=>({...m,...snapshot(s)});
+ const geometryKey=m=>JSON.stringify({turns:m.turns,shapes:m.shapes});
  function size(m){return m.turns%2?{width:m.height,height:m.width}:{width:m.width,height:m.height};}
  function toView(p,m){const {width:w,height:h}=m;switch(m.turns){case 1:return {x:h-p.y,y:p.x};case 2:return {x:w-p.x,y:h-p.y};case 3:return {x:p.y,y:w-p.x};default:return {...p};}}
  function toBase(p,m){const {width:w,height:h}=m;switch(m.turns){case 1:return {x:p.y,y:h-p.x};case 2:return {x:w-p.x,y:h-p.y};case 3:return {x:w-p.y,y:p.x};default:return {...p};}}
@@ -79,17 +84,31 @@
  async function load(src){const img=new Image();img.src=src;await img.decode();return img;}
  function canvasFor(m,img){const c=document.createElement('canvas'),d=size(m);c.width=d.width;c.height=d.height;paint(c.getContext('2d'),m,img);return c;}
  function encode(m,img){const src=canvasFor(m,img).toDataURL('image/jpeg',.94);if(src.length>12e6)throw Error('The edited photo is too large to save.');return src;}
- async function turn(src,delta,previous=null,undoHistory=[]){const m=previous?copy(previous):null,img=await load(m?.src||src),next=m||model(src,img.naturalWidth,img.naturalHeight);const history=[...undoHistory,copy(next)].slice(-50);rotate(next,delta);return {model:next,src:encode(next,img),history};}
- async function mount(host,{src,pending=null,undoHistory=[],tool='select',color=RED,maxHeight=300,onChange=()=>{},onState=()=>{}}){
-  const img=await load(pending?.src||src);let m=pending?copy(pending):model(src,img.naturalWidth,img.naturalHeight),selected=-1,gesture=null,history=copy(undoHistory),disposed=false,currentTool=tool,currentColor=color,textStart=null,initial=JSON.stringify(m);
+ function editResult(m,img,history,renderedSrc){
+  const captured=copyModel(m),savedHistory=history.map(snapshot);let encoded=renderedSrc;
+  return {model:captured,history:savedHistory,get src(){
+   // Returning to the untouched photograph also restores its exact original bytes.
+   if(encoded===undefined)encoded=captured.turns===0&&!captured.shapes.length?captured.src:encode(captured,img);
+   return encoded;
+  }};
+ }
+ async function turn(src,delta,previous=null,undoHistory=[]){const m=previous?copyModel(previous):null,img=await load(m?.src||src),next=m||model(src,img.naturalWidth,img.naturalHeight);const history=[...undoHistory.map(snapshot),snapshot(next)].slice(-50);rotate(next,delta);return editResult(next,img,history);}
+ async function mount(host,{src,pending=null,undoHistory=[],renderedSrc,tool='select',color=RED,maxHeight=300,onChange=()=>{},onState=()=>{}}){
+  const img=await load(pending?.src||src);let m=pending?copyModel(pending):model(src,img.naturalWidth,img.naturalHeight),selected=-1,gesture=null,history=undoHistory.slice(-50).map(snapshot),disposed=false,currentTool=tool,currentColor=color,textStart=null,textBefore=null,initial=geometryKey(m),frame=null;
   host.innerHTML='<canvas tabindex="0" class="photo-inline-canvas" role="img" aria-label="Photo drawing area. Choose a tool, then click two points or drag. For arrow groups, drag the end handles to resize, the middle handle to change arrow height, and the blue handle to rotate. Press Escape to select and move marks."></canvas><input class="photo-inline-text" aria-label="Text on photo" placeholder="Type on photo" maxlength="200" hidden>';
   const canvas=host.querySelector('canvas'),ctx=canvas.getContext('2d'),input=host.querySelector('input');host.draggable=false;host.setAttribute('role','group');host.classList.add('photo-inline-active');
-  const changed=()=>JSON.stringify(m)!==initial,checkpoint=()=>{history.push(copy(m));if(history.length>50)history.shift();};
-  const state=()=>({tool:currentTool,color:currentColor,selected:selected>=0,canUndo:!!history.length,changed:changed()||!!pending});
-  function notify(commit=true){if(disposed)return;if(commit)onChange({model:copy(m),src:encode(m,img),history:copy(history)});onState(state());}
-  function fit(){const d=size(m),height=typeof maxHeight==='function'?maxHeight():maxHeight,scale=Math.max(.01,Math.min((host.clientWidth||300)/d.width,height/d.height,1));canvas.width=d.width;canvas.height=d.height;canvas.style.width=d.width*scale+'px';canvas.style.height=d.height*scale+'px';return scale;}
+  const changed=()=>geometryKey(m)!==initial,checkpoint=(before=m)=>{history.push(snapshot(before));if(history.length>50)history.shift();};
+  // Autosave may read an input preview before blur; its Undo must still include the entire text edit.
+  const effectiveHistory=()=>textBefore&&geometryKey(m)!==geometryKey(textBefore)?[...history.slice(-49),textBefore]:history;
+  const state=()=>({tool:currentTool,color:currentColor,selected:selected>=0,canUndo:!!effectiveHistory().length,changed:changed()});
+  const resultKey=()=>JSON.stringify({turns:m.turns,shapes:m.shapes,history:effectiveHistory()});
+  let cachedKey=resultKey(),notifiedKey=cachedKey,cachedEdit=editResult(m,img,history,renderedSrc);
+  function result(){const key=resultKey();if(key!==cachedKey){cachedKey=key;cachedEdit=editResult(m,img,effectiveHistory());}return cachedEdit;}
+  function notify(){if(disposed)return;const edit=result();if(cachedKey!==notifiedKey){notifiedKey=cachedKey;onChange(edit);}onState(state());}
+  function fit(){const d=size(m),height=typeof maxHeight==='function'?maxHeight():maxHeight,scale=Math.max(.01,Math.min((host.clientWidth||300)/d.width,height/d.height,1));if(canvas.width!==d.width)canvas.width=d.width;if(canvas.height!==d.height)canvas.height=d.height;canvas.style.width=d.width*scale+'px';canvas.style.height=d.height*scale+'px';return scale;}
+  function scheduleRedraw(){if(disposed||frame!==null)return;if(typeof requestAnimationFrame!=='function'){redraw();return;}frame=requestAnimationFrame(()=>{frame=null;redraw();});}
   function redraw(){
-   if(disposed)return;const scale=fit();paint(ctx,gesture?.mode==='draw'?{...m,shapes:[...m.shapes,gesture.shape]}:m,img);
+   if(disposed)return;if(frame!==null&&typeof cancelAnimationFrame==='function'){cancelAnimationFrame(frame);frame=null;}const scale=fit();paint(ctx,gesture?.mode==='draw'?{...m,shapes:[...m.shapes,gesture.shape]}:m,img);
    const s=m.shapes[selected];if(s&&!gesture?.shape){
     const a=toView({x:s.x1,y:s.y1},m),b=toView({x:s.x2,y:s.y2},m);ctx.save();ctx.strokeStyle='#246b9e';ctx.lineWidth=1.5/scale;ctx.setLineDash([4/scale,3/scale]);
     let handles=[a,b];
@@ -101,23 +120,23 @@
    }
    canvas.style.cursor=currentTool==='text'?'text':currentTool==='select'?'default':'crosshair';
   }
-  function finishText(){if(textStart===null)return;const s=m.shapes[selected];input.hidden=true;if(s?.type==='text'&&!s.text.trim()){m.shapes.splice(selected,1);selected=-1;}textStart=null;redraw();notify();}
-  function editText(index){finishText();selected=index;const s=m.shapes[index];textStart=s.text;input.value=s.text;const scale=canvas.getBoundingClientRect().width/size(m).width,p=toView({x:s.x1,y:s.y1},m),cr=canvas.getBoundingClientRect(),hr=host.getBoundingClientRect(),left=clamp(cr.left-hr.left+p.x*scale,0,Math.max(0,host.clientWidth-120));input.style.left=left+'px';input.style.top=clamp(cr.top-hr.top+p.y*scale,0,Math.max(0,host.clientHeight-34))+'px';input.style.width=Math.min(220,host.clientWidth-left)+'px';input.style.color=s.color||RED;input.hidden=false;input.focus();input.select();}
+  function finishText(){if(textStart===null)return;const s=m.shapes[selected];input.hidden=true;if(s?.type==='text'&&!s.text.trim()){m.shapes.splice(selected,1);selected=-1;}if(geometryKey(m)!==geometryKey(textBefore))checkpoint(textBefore);textStart=null;textBefore=null;redraw();notify();}
+  function editText(index,before){finishText();selected=index;const s=m.shapes[index];textBefore=before||snapshot(m);textStart=s.text;input.value=s.text;const scale=canvas.getBoundingClientRect().width/size(m).width,p=toView({x:s.x1,y:s.y1},m),cr=canvas.getBoundingClientRect(),hr=host.getBoundingClientRect(),left=clamp(cr.left-hr.left+p.x*scale,0,Math.max(0,host.clientWidth-120));input.style.left=left+'px';input.style.top=clamp(cr.top-hr.top+p.y*scale,0,Math.max(0,host.clientHeight-34))+'px';input.style.width=Math.min(220,host.clientWidth-left)+'px';input.style.color=s.color||RED;input.hidden=false;input.focus();input.select();}
   function point(ev){const r=canvas.getBoundingClientRect(),d=size(m);return toBase({x:clamp(ev.clientX-r.left,0,r.width)*d.width/r.width,y:clamp(ev.clientY-r.top,0,r.height)*d.height/r.height},m);}
   const scale=()=>canvas.getBoundingClientRect().width/size(m).width;
   function finishShape(){if(gesture?.mode!=='draw')return;const s=gesture.shape;if(Math.hypot(s.x2-s.x1,s.y2-s.y1)*scale()>=4){checkpoint();fitGroup(s,m);m.shapes.push(s);selected=m.shapes.length-1;currentTool='select';}gesture=null;redraw();notify();}
-  function cancelGesture(){if(!gesture)return;if(gesture.mode==='edit')m=history.pop();gesture=null;redraw();onState(state());}
+  function cancelGesture(){if(!gesture)return;if(gesture.mode==='edit')m=restore(m,gesture.before);gesture=null;redraw();onState(state());}
   function setTool(next){finishText();cancelGesture();currentTool=next;selected=-1;redraw();onState(state());}
   function command(name){
-   finishText();cancelGesture();if(name==='undo'){if(history.length){m=history.pop();selected=-1;notify();}}
+   finishText();cancelGesture();if(name==='undo'){if(history.length){m=restore(m,history.pop());selected=-1;notify();}}
    else if(name==='delete'){if(selected>=0){checkpoint();m.shapes.splice(selected,1);selected=-1;notify();}}
    else if(name==='left'||name==='right'){checkpoint();rotate(m,name==='left'?-1:1);notify();}
    else setTool(name);redraw();onState(state());
   }
-  function setColor(value){if(!Object.hasOwn(colors,value))return;finishText();currentColor=value;if(selected>=0){checkpoint();m.shapes[selected].color=value;notify();}redraw();onState(state());}
+  function setColor(value){if(!Object.hasOwn(colors,value))return;finishText();currentColor=value;if(selected>=0&&(m.shapes[selected].color||RED)!==value){checkpoint();m.shapes[selected].color=value;notify();}redraw();onState(state());}
   canvas.addEventListener('pointerdown',ev=>{
    if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();finishText();canvas.focus({preventScroll:true});const p=point(ev);
-   if(currentTool==='text'){checkpoint();const fontSize=Math.max(20,16/scale()),width=Math.min(m.width*.5,200/scale());m.shapes.push({type:'text',x1:p.x,y1:p.y,x2:Math.min(m.width,p.x+width),y2:Math.min(m.height,p.y+fontSize*2.6),text:'',fontSize,color:currentColor});selected=m.shapes.length-1;currentTool='select';editText(selected);redraw();onState(state());return;}
+   if(currentTool==='text'){const before=snapshot(m),fontSize=Math.max(20,16/scale()),width=Math.min(m.width*.5,200/scale());m.shapes.push({type:'text',x1:p.x,y1:p.y,x2:Math.min(m.width,p.x+width),y2:Math.min(m.height,p.y+fontSize*2.6),text:'',fontSize,color:currentColor});selected=m.shapes.length-1;currentTool='select';editText(selected,before);redraw();onState(state());return;}
    if(currentTool!=='select'){
     if(gesture?.mode==='draw'){gesture.shape.x2=p.x;gesture.shape.y2=p.y;finishShape();return;}
     gesture={mode:'draw',id:ev.pointerId,start:p,shape:{type:currentTool,x1:p.x,y1:p.y,x2:p.x,y2:p.y,color:currentColor},held:true};canvas.setPointerCapture(ev.pointerId);redraw();return;
@@ -125,17 +144,17 @@
    const s=m.shapes[selected],t=9/scale();let handle=null;
    if(s){if(isArrowGroup(s))handle=groupHandles(s,m,scale()).find(h=>Math.hypot(p.x-h.x,p.y-h.y)<t)?.name||null;else if(Math.hypot(p.x-s.x1,p.y-s.y1)<t)handle='1';else if(Math.hypot(p.x-s.x2,p.y-s.y2)<t)handle='2';}
    if(!handle)selected=m.shapes.findLastIndex(s=>hit(s,p,t));
-   if(selected>=0){checkpoint();gesture={mode:'edit',id:ev.pointerId,start:p,shapeBefore:copy(m.shapes[selected]),handle};canvas.setPointerCapture(ev.pointerId);currentColor=m.shapes[selected].color||RED;}
+   if(selected>=0){gesture={mode:'edit',id:ev.pointerId,start:p,shapeBefore:copy(m.shapes[selected]),before:snapshot(m),handle};canvas.setPointerCapture(ev.pointerId);currentColor=m.shapes[selected].color||RED;}
    redraw();onState(state());
   });
-  canvas.addEventListener('pointermove',ev=>{if(!gesture)return;const p=point(ev);if(gesture.mode==='draw'){gesture.shape.x2=p.x;gesture.shape.y2=p.y;redraw();return;}if(gesture.id!==ev.pointerId)return;const s=m.shapes[selected];Object.assign(s,copy(gesture.shapeBefore));if(isArrowGroup(s))editGroup(s,gesture.shapeBefore,gesture.handle,p,gesture.start,m);else if(gesture.handle){s['x'+gesture.handle]=p.x;s['y'+gesture.handle]=p.y;if(s.type==='text')s.fontSize=clamp(Math.abs(s.y2-s.y1)/2.6,12,Math.min(m.width,m.height)*.5);}else move(s,p.x-gesture.start.x,p.y-gesture.start.y,m);redraw();});
-  canvas.addEventListener('pointerup',ev=>{if(!gesture||gesture.id!==ev.pointerId)return;if(gesture.mode==='draw'){const p=point(ev);gesture.shape.x2=p.x;gesture.shape.y2=p.y;if(Math.hypot(p.x-gesture.start.x,p.y-gesture.start.y)*scale()>=4)finishShape();else gesture.held=false;}else{gesture=null;notify();redraw();}if(canvas.hasPointerCapture(ev.pointerId))canvas.releasePointerCapture(ev.pointerId);});
+  canvas.addEventListener('pointermove',ev=>{if(!gesture)return;const p=point(ev);if(gesture.mode==='draw'){gesture.shape.x2=p.x;gesture.shape.y2=p.y;scheduleRedraw();return;}if(gesture.id!==ev.pointerId)return;const s=m.shapes[selected];Object.assign(s,copy(gesture.shapeBefore));if(isArrowGroup(s))editGroup(s,gesture.shapeBefore,gesture.handle,p,gesture.start,m);else if(gesture.handle){s['x'+gesture.handle]=p.x;s['y'+gesture.handle]=p.y;if(s.type==='text')s.fontSize=clamp(Math.abs(s.y2-s.y1)/2.6,12,Math.min(m.width,m.height)*.5);}else move(s,p.x-gesture.start.x,p.y-gesture.start.y,m);scheduleRedraw();});
+  canvas.addEventListener('pointerup',ev=>{if(!gesture||gesture.id!==ev.pointerId)return;if(gesture.mode==='draw'){const p=point(ev);gesture.shape.x2=p.x;gesture.shape.y2=p.y;if(Math.hypot(p.x-gesture.start.x,p.y-gesture.start.y)*scale()>=4)finishShape();else gesture.held=false;}else{if(geometryKey(m)!==geometryKey(gesture.before))checkpoint(gesture.before);gesture=null;notify();redraw();}if(canvas.hasPointerCapture(ev.pointerId))canvas.releasePointerCapture(ev.pointerId);});
   canvas.addEventListener('pointercancel',()=>cancelGesture());
-  canvas.addEventListener('dblclick',ev=>{const p=point(ev),index=m.shapes.findLastIndex(s=>s.type==='text'&&hit(s,p,8/scale()));if(index>=0){checkpoint();editText(index);}});
-  canvas.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();cancelGesture();setTool('select');return;}if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'){ev.preventDefault();command('undo');return;}if(['Delete','Backspace'].includes(ev.key)){ev.preventDefault();command('delete');return;}const s=m.shapes[selected];if(ev.key==='Enter'&&s?.type==='text'){ev.preventDefault();checkpoint();editText(selected);return;}if(!s||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(ev.key))return;ev.preventDefault();checkpoint();const step=(ev.shiftKey?16:3)/scale(),a=toBase({x:0,y:0},m),b=toBase({x:ev.key==='ArrowLeft'?-step:ev.key==='ArrowRight'?step:0,y:ev.key==='ArrowUp'?-step:ev.key==='ArrowDown'?step:0},m);move(s,b.x-a.x,b.y-a.y,m);redraw();notify();});
-  input.addEventListener('pointerdown',ev=>ev.stopPropagation());input.addEventListener('input',()=>{if(textStart!==null){m.shapes[selected].text=input.value;redraw();notify();}});input.addEventListener('blur',finishText);input.addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.key==='Enter'){ev.preventDefault();finishText();canvas.focus();}if(ev.key==='Escape'){ev.preventDefault();m.shapes[selected].text=textStart||'';finishText();canvas.focus();}});
+  canvas.addEventListener('dblclick',ev=>{const p=point(ev),index=m.shapes.findLastIndex(s=>s.type==='text'&&hit(s,p,8/scale()));if(index>=0)editText(index);});
+  canvas.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();cancelGesture();setTool('select');return;}if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'){ev.preventDefault();command('undo');return;}if(['Delete','Backspace'].includes(ev.key)){ev.preventDefault();command('delete');return;}const s=m.shapes[selected];if(ev.key==='Enter'&&s?.type==='text'){ev.preventDefault();editText(selected);return;}if(!s||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(ev.key))return;ev.preventDefault();const before=snapshot(m),step=(ev.shiftKey?16:3)/scale(),a=toBase({x:0,y:0},m),b=toBase({x:ev.key==='ArrowLeft'?-step:ev.key==='ArrowRight'?step:0,y:ev.key==='ArrowUp'?-step:ev.key==='ArrowDown'?step:0},m);move(s,b.x-a.x,b.y-a.y,m);if(geometryKey(m)!==geometryKey(before))checkpoint(before);redraw();notify();});
+  input.addEventListener('pointerdown',ev=>ev.stopPropagation());input.addEventListener('input',()=>{if(textStart!==null){m.shapes[selected].text=input.value;redraw();notify();}});input.addEventListener('blur',finishText);input.addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.key==='Enter'){ev.preventDefault();finishText();canvas.focus();}if(ev.key==='Escape'){ev.preventDefault();m=restore(m,textBefore);textStart=null;textBefore=null;selected=-1;input.hidden=true;redraw();notify();canvas.focus();}});
   const observer=new ResizeObserver(redraw);observer.observe(host);redraw();onState(state());
-  return {setTool,command,setColor,get dirty(){return changed()||textStart!==null;},flush(){finishText();cancelGesture();if(changed()||pending)notify();},dispose(){disposed=true;observer.disconnect();host.classList.remove('photo-inline-active');},get model(){return copy(m);}};
+  return {setTool,command,setColor,get dirty(){return changed()||textStart!==null;},flush(){finishText();cancelGesture();notify();const edit=result();void edit.src;return edit;},dispose(){disposed=true;if(frame!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);frame=null;observer.disconnect();host.classList.remove('photo-inline-active');},get model(){return copyModel(m);}};
  }
  const api={RED,colors,icon,model,size,toView,toBase,rotate,add,bounds,move,hit,paint,turn,mount,arrowGroup,groupHandles,editGroup};
  if(typeof module==='object'&&module.exports)module.exports=api;else root.PhotoEditor=api;

@@ -1,6 +1,11 @@
 {
-  "version": "0.18.98",
+  "version": "0.18.99",
   "files": [
+    "app/photo-editor-state.js",
+    "tests/save-efficiency.test.js",
+    "tests/photo-editor-persistence.test.js",
+    "tests/photo-performance.test.js",
+    "tests/photo-note-persistence.test.js",
     "tests/note-typing-preferences.test.js",
     "tests/system-template-protection.test.js",
     "tests/scope-format.test.js",
@@ -23,6 +28,7 @@
     "app/public/bank.js",
     "app/public/branding/SOURCE.txt",
     "app/public/branding/homekanban-house.png",
+    "app/public/branding/homekanban-icon.png",
     "app/public/branding/homekanban-logo.svg",
     "app/public/branding/homekanban-original.png",
     "app/public/branding/homekanban.ico",

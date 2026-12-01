@@ -1,6 +1,6 @@
 # HomeKanban User Guide
 
-Version 0.18.98 · Windows x64 · English interface
+Version 0.18.99 · Windows x64 · English interface
 
 HomeKanban is a free, offline-first report-writing workspace for individual home inspectors. One local workspace holds your profile, templates, Fast notes and reports. You do not need a HomeKanban account or subscription. Optional AI and online publishing require your own services and may cost money.
 
@@ -10,6 +10,8 @@ HomeKanban is a free, offline-first report-writing workspace for individual home
 2. Right-click the Windows ZIP and choose **Extract All**. Choose a permanent folder where you can keep the software.
 3. Open **HomeKanban.exe** inside the extracted folder. Keep the `app` and `runtime` folders beside it. Do not move only the EXE to your desktop; create a shortcut to it instead.
 4. The app opens in your browser at `http://127.0.0.1:38473/`. This is a service on your own computer, not a public website.
+
+Version 0.18.99 uses a bold golden house-and-checklist icon on a deep navy background for the Windows launcher and its desktop and taskbar shortcuts.
 
 The launcher requires Windows with .NET Framework 4.x. Node.js is included. Use an installed Microsoft Edge or Google Chrome for the interface and PDF export. This trial release is unsigned; a full clean-machine Windows 10/11 compatibility matrix is still pending.
 
@@ -115,7 +117,7 @@ Select the photo edit icon to use these tools: rotate left/right, arrow, straigh
 
 Choose **Save photo**, then **Add note** or **Update note** when working inside the note window. You can also edit directly on the report page using the small edit icon at the lower-right of a photo; Save photo finishes that inline edit.
 
-Saved marks become part of the photo. After reopening, earlier flattened marks cannot be individually selected or undone. Keep the original photographs separately. The app compresses photos locally and preserves their proportions in the report's photo frames.
+Edits made with v0.18.99 retain their editable photo model and up to 50 Undo steps when saved. You can save a photo, save the note, reopen it or restart HomeKanban, then continue editing or use Undo. Reports and exports display the finished photograph. Marks that were already flattened by an older version cannot be individually undone because those earlier editing steps were not stored. Keep original photographs separately. The app compresses photos locally and preserves their proportions in the report's photo frames.
 
 ## 8. Maintain Fast notes
 
@@ -184,7 +186,7 @@ Default data location: `%LOCALAPPDATA%\HomeKanban\homekanban.sqlite`. After reco
 
 For an upgrade: export a backup, save and exit the old application, extract the complete new Windows package to a new folder, then launch it. Keep the previous package and backup until you have checked your reports.
 
-The current app stores the entire workspace, including photos, in one database document. Saving and restoring use the same 100 MiB limit for workspace data across all reports. The importer can read files up to 200 MiB to accommodate older indented backups, but restored data must still fit the 100 MiB workspace limit. New backups use compact JSON. Automatic recovery snapshots and cached exports are not automatically removed. Large photo archives can exhaust space; maintain separate original-photo storage and monitor the data folder.
+The current app stores the entire workspace, including photos, in one database document. Automatic recovery snapshots are taken before the first save in a session, then at ten-minute intervals, with additional snapshots before destructive edits, restore and migration. Previously created snapshots are retained. Saving and restoring use the same 100 MiB limit for workspace data across all reports, including editable photo originals and Undo history. The importer can read files up to 200 MiB to accommodate older indented backups, but restored data must still fit the 100 MiB workspace limit. New backups use compact JSON. Recovery snapshots and cached exports are not automatically removed. Maintain separate original-photo storage and monitor the data folder.
 
 ## 13. Troubleshooting
 

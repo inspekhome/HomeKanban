@@ -13,6 +13,7 @@
  const label=filter=>!filter?'':({unfinished:'Unfinished',unpaid:'Unpaid',hosted:'Web-hosted'}[filter.type]||'');
  function select(filter){selection=filter;page=1;options?.render();}
  function resetPage(){page=1;}
+ function reset(){selection=null;page=1;}
  function paginate(reports){const pages=Math.max(1,Math.ceil(reports.length/10));page=Math.min(Math.max(1,page),pages);return {reports:reports.slice((page-1)*10,page*10),page,pages,total:reports.length,start:reports.length?(page-1)*10+1:0,end:Math.min(page*10,reports.length)};}
  function filterChip(){return selection?`<div class="library-filter-state"><span class="active-filter-label">${escape(label(selection))}</span><button type="button" class="dashboard-filter" data-dashboard="clear" aria-label="Show all reports. Clear ${escape(label(selection))} filter">Show all reports <span aria-hidden="true">×</span></button></div>`:'';}
  function pagination(info){return `<div class="library-pagination"><span role="status">Showing ${info.start}–${info.end} of ${info.total} matching reports</span><div><button type="button" data-dashboard="page" data-page="${info.page-1}" ${info.page===1?'disabled':''} aria-label="Previous report page">‹</button><span>Page ${info.page} of ${info.pages}</span><button type="button" data-dashboard="page" data-page="${info.page+1}" ${info.page===info.pages?'disabled':''} aria-label="Next report page">›</button></div></div>`;}
@@ -22,5 +23,5 @@
   return `<section class="reports-overview report-dashboard" aria-label="Report filters">${card('unfinished','Unfinished reports','note',c.unfinished,'Show unfinished reports. Select again to show all reports.')}${card('unpaid','Unpaid inspections','payment',c.unpaid,'Show unpaid inspections. Select again to show all reports.')}${card('hosted','Web-hosted reports','globe',hosting?.ready?.()===false?'—':c.hosted,c.unverified?`${c.unverified} publications need a status check. Select again to show all reports.`:'Show active web publications using locally recorded status. Select again to show all reports.')}</section>`;
  }
  function bind(config){options=config;document.addEventListener('click',event=>{const button=event.target.closest?.('[data-dashboard]');if(!button)return;const kind=button.dataset.dashboard;if(kind==='filter')select(selection?.type===button.dataset.filter?null:{type:button.dataset.filter});if(kind==='clear')select(null);if(kind==='page'){page=Number(button.dataset.page)||1;options.render();}});}
- return {icon,counts,matches,filtered,paginate,filterChip,pagination,overview,bind,resetPage,select};
+ return {icon,counts,matches,filtered,paginate,filterChip,pagination,overview,bind,resetPage,reset,select};
 });

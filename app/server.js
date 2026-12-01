@@ -15,6 +15,7 @@ const {defaultDataDirectory,databasePath}=require('./storage');
 const {exportPDF}=require('./pdf-export');
 const {DEFAULT_AI_INSTRUCTIONS,normalizeAIInstructions,aiMessages}=require('./ai');
 const Voice=require('./voice');
+const {photoSource,validatePhotoEditor}=require('./photo-editor-state');
 const PUBLIC=path.join(__dirname,'public');
 const WorkspaceLimits=require('./public/workspace-limits');
 const MAX_BODY=WorkspaceLimits.MAX_REQUEST_BYTES;
@@ -28,7 +29,7 @@ function validateState(s){
  if(s.templates.length>100||s.reports.length>2000)fail('This workspace exceeds the record limit supported by this version.');
  if(s.noteLibrary!==undefined){try{Wording.validateFastNotes(s.noteLibrary);}catch(error){fail(error.message);}const commonIds=new Set();for(const n of s.noteLibrary){string(n.id,100);if(!/^[a-zA-Z0-9-]+$/.test(n.id)||commonIds.has(n.id))fail('Invalid or duplicate common note ID.');commonIds.add(n.id);string(n.title,300);string(n.text);Wording.validate(n);if(n.system!==undefined)string(n.system,100);if(n.topic!==undefined)string(n.topic,300);if(!n.title.trim()||!n.text.trim()||!categories.includes(n.category))fail('Invalid common note content.');}}
  for(const t of s.templates){id(t.id);string(t.name,300);string(t.notice);string(t.scope);Wording.validateScope(t);sections(t.sections);}
- for(const r of s.reports){id(r.id);for(const k of ['client','address','email','phone','date','time','weather','notes','notice','scope'])string(r[k]);Wording.validateScope(r);if(!['draft','final'].includes(r.status))fail('Invalid report status.');if(r.paymentStatus!==undefined&&!['paid','unpaid'].includes(r.paymentStatus))fail('Invalid payment status.');profile(r.inspector);sections(r.sections);if(!Array.isArray(r.findings)||r.findings.length>2000)fail('Invalid findings list.');const findingIds=new Set();for(const f of r.findings){string(f.id,100);if(findingIds.has(f.id))fail('Duplicate finding ID.');findingIds.add(f.id);if(f.sectionId!==undefined||f.itemId!==undefined){string(f.sectionId,100);string(f.itemId,100);const section=r.sections.find(sec=>sec.id===f.sectionId);if(!section?.items.some(i=>i.id===f.itemId))fail('The finding must link to a component in this report.');}if(!/^[a-zA-Z0-9-]+$/.test(f.id))fail('Invalid finding ID.');string(f.location);string(f.text);Wording.validate(f);if(f.origin!==undefined&&!['summary','checklist'].includes(f.origin))fail('Invalid note origin.');if(f.origin==='summary'&&(f.sectionId!==undefined||f.itemId!==undefined||f.includeInSummary===false))fail('Summary notes must stay in the summaries without a checklist link.');if(f.includeInSummary!==undefined&&typeof f.includeInSummary!=='boolean')fail('Invalid summary inclusion setting.');if(!categories.includes(f.category))fail('Invalid finding category.');if(!Array.isArray(f.photos)||f.photos.length>30)fail('Each finding supports up to 30 photos.');for(const ph of f.photos){string(ph.caption,2000);if(typeof ph.src!=='string'||ph.src.length>12e6||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(ph.src))fail('Invalid photo format.');}}if(r.status==='final'&&issues(r).length)fail('This report has incomplete items and cannot be finalized.');}
+ for(const r of s.reports){id(r.id);for(const k of ['client','address','email','phone','date','time','weather','notes','notice','scope'])string(r[k]);Wording.validateScope(r);if(!['draft','final'].includes(r.status))fail('Invalid report status.');if(r.paymentStatus!==undefined&&!['paid','unpaid'].includes(r.paymentStatus))fail('Invalid payment status.');profile(r.inspector);sections(r.sections);if(!Array.isArray(r.findings)||r.findings.length>2000)fail('Invalid findings list.');const findingIds=new Set();for(const f of r.findings){string(f.id,100);if(findingIds.has(f.id))fail('Duplicate finding ID.');findingIds.add(f.id);if(f.sectionId!==undefined||f.itemId!==undefined){string(f.sectionId,100);string(f.itemId,100);const section=r.sections.find(sec=>sec.id===f.sectionId);if(!section?.items.some(i=>i.id===f.itemId))fail('The finding must link to a component in this report.');}if(!/^[a-zA-Z0-9-]+$/.test(f.id))fail('Invalid finding ID.');string(f.location);string(f.text);Wording.validate(f);if(f.origin!==undefined&&!['summary','checklist'].includes(f.origin))fail('Invalid note origin.');if(f.origin==='summary'&&(f.sectionId!==undefined||f.itemId!==undefined||f.includeInSummary===false))fail('Summary notes must stay in the summaries without a checklist link.');if(f.includeInSummary!==undefined&&typeof f.includeInSummary!=='boolean')fail('Invalid summary inclusion setting.');if(!categories.includes(f.category))fail('Invalid finding category.');if(!Array.isArray(f.photos)||f.photos.length>30)fail('Each finding supports up to 30 photos.');for(const ph of f.photos){string(ph.caption,2000);if(!photoSource(ph.src))fail('Invalid photo format.');if(ph.editor!==undefined)validatePhotoEditor(ph.editor);}}if(r.status==='final'&&issues(r).length)fail('This report has incomplete items and cannot be finalized.');}
  return s;
 }
 function dpapi(value,decrypt=false){
@@ -41,7 +42,7 @@ function findBrowser(){const candidates=[process.env.HOMEKANBAN_BROWSER,process.
 async function makePDF(r,dir){
  return exportPDF(reportHTML(r),dir);
 }
-function createApp({dataDir=defaultDataDirectory(),port=Number(process.env.HOMEKANBAN_PORT||process.env.SOLOINSPECT_PORT||38473),sessionToken,hostingFetch}={}){
+function createApp({dataDir=defaultDataDirectory(),port=Number(process.env.HOMEKANBAN_PORT||process.env.SOLOINSPECT_PORT||38473),sessionToken,hostingFetch,now=Date.now}={}){
  const db=new DatabaseSync(databasePath(dataDir));db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);');
  if(!db.prepare('SELECT id FROM documents WHERE id=1').get())db.prepare('INSERT INTO documents VALUES (1,0,?)').run(JSON.stringify(seed()));
  // Remove only the retired location cache; report documents and hosting records are retained.
@@ -49,22 +50,44 @@ function createApp({dataDir=defaultDataDirectory(),port=Number(process.env.HOMEK
  // A controlled update may hand off the existing session to keep open editors usable.
  if(sessionToken!==undefined&&!/^[a-f0-9]{64}$/.test(sessionToken))throw new Error('Invalid session handoff.');
  const token=sessionToken||randomBytes(32).toString('hex');let pdfBusy=false,aiBusy=false,voiceBusy=false,closing=false,closePromise;
- const read=()=>{const row=db.prepare('SELECT * FROM documents WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.json)};};
+ // Keep only small identifiers/counts for destructive-change detection. The large
+ // photo strings stay in SQLite and are not reread on each ordinary save.
+ const inventory=s=>{
+  const items=new Map();
+  for(const t of s.templates||[])items.set('template:'+t.id,1);
+  for(const n of s.noteLibrary||[])items.set('fast-note:'+n.id,1);
+  for(const r of s.reports||[]){items.set('report:'+r.id,1);for(const f of r.findings||[])items.set('finding:'+r.id+':'+f.id,1+(f.photos?.length||0));}
+  return items;
+ };
+ let knownInventory=null,lastBackupAt=null;
+ const read=()=>{const row=db.prepare('SELECT revision,json FROM documents WHERE id=1').get(),state=JSON.parse(row.json);knownInventory={revision:row.revision,items:inventory(state)};return {revision:row.revision,state};};
  const settings=()=>{const row=db.prepare('SELECT json FROM settings WHERE id=1').get();const cfg=row?JSON.parse(row.json):{endpoint:'https://api.openai.com/v1/chat/completions',model:'',encryptedKey:''};return {...cfg,instructions:typeof cfg.instructions==='string'&&cfg.instructions.trim()?cfg.instructions:DEFAULT_AI_INSTRUCTIONS};};
- function backup(){const dir=path.join(dataDir,'backups');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,`backup-${Date.now()}-${randomBytes(3).toString('hex')}.json`),JSON.stringify({format:'soloinspect-backup',created:new Date().toISOString(),...read()}));}
- function save(s,revision){
+ function backup(row,time){
+  const dir=path.join(dataDir,'backups');fs.mkdirSync(dir,{recursive:true});
+  // The stored JSON is already valid. Copy it verbatim instead of parsing and
+  // serializing every photograph again merely to add the backup envelope.
+  const prefix=JSON.stringify({format:'soloinspect-backup',created:new Date(time).toISOString(),revision:row.revision});
+  fs.writeFileSync(path.join(dir,`backup-${time}-${randomBytes(3).toString('hex')}.json`),prefix.slice(0,-1)+',"state":'+row.json+'}',{flag:'wx'});
+ }
+ function save(s,revision,{forceBackup=false}={}){
+  const conflict=()=>fail('Another window has saved newer data. Use Back up data to export this window before refreshing.',409);
+  if(revision!==db.prepare('SELECT revision FROM documents WHERE id=1').get().revision)conflict();
   migrateState(s);validateState(s);
   let json;try{json=WorkspaceLimits.stateJSON(s);}catch(error){fail(error.message,413);}
-  const conflict=()=>fail('Another window has saved newer data. Use Back up data to export this window before refreshing.',409);
-  const old=read();if(revision!==old.revision)conflict();
-  backup();
+  const nextItems=inventory(s);let old;
+  const oldRow=()=>{if(!old){old=db.prepare('SELECT revision,json FROM documents WHERE id=1').get();if(old.revision!==revision)conflict();}return old;};
+  if(knownInventory?.revision!==revision)knownInventory={revision,items:inventory(JSON.parse(oldRow().json))};
+  const removed=[...knownInventory.items].some(([id,count])=>(nextItems.get(id)||0)<count),time=now();
+  const needsBackup=forceBackup||removed||lastBackupAt===null||time<lastBackupAt||time-lastBackupAt>=10*60*1000;
+  if(needsBackup)backup(oldRow(),time);
   // Another process can save while this process writes its backup. Check the
   // revision atomically in SQLite so both writers cannot report success.
   const result=db.prepare('UPDATE documents SET revision=revision+1,json=? WHERE id=1 AND revision=?').run(json,revision);
   if(result.changes!==1)conflict();
-  return {revision:old.revision+1};
+  knownInventory={revision:revision+1,items:nextItems};if(needsBackup)lastBackupAt=time;
+  return {revision:revision+1};
  }
- const existing=read();if(migrateState(existing.state))save(existing.state,existing.revision);
+ const existing=read();if(migrateState(existing.state))save(existing.state,existing.revision,{forceBackup:true});
  const hostingPath=path.join(__dirname,'hosting','service.js');
  const hosting=fs.existsSync(hostingPath)?require(hostingPath).createHosting({db,protect:dpapi,read,renderHTML:reportHTML,...(hostingFetch?{fetchImpl:hostingFetch}:{})}):null;
  const server=http.createServer(async(req,res)=>{
@@ -83,7 +106,7 @@ function createApp({dataDir=defaultDataDirectory(),port=Number(process.env.HOMEK
     if(route==='/api/state'&&req.method==='GET')return send(200,{...read(),categories,ratings,dataDir,textColors:Object.keys(Wording.colors)});
     if(route==='/api/state'&&req.method==='PUT')return send(200,save(body.state,body.revision));
     if(route==='/api/backup'&&req.method==='GET')return send(200,{format:'soloinspect-backup',created:new Date().toISOString(),...read()},undefined,{'Content-Disposition':'attachment; filename="HomeKanban-backup.json"'});
-    if(route==='/api/restore'&&req.method==='POST'){if(body.backup?.format!=='soloinspect-backup')fail('Invalid backup format.');return send(200,save(body.backup.state,body.revision));}
+    if(route==='/api/restore'&&req.method==='POST'){if(body.backup?.format!=='soloinspect-backup')fail('Invalid backup format.');return send(200,save(body.backup.state,body.revision,{forceBackup:true}));}
     if(route==='/api/settings'&&req.method==='GET'){const {encryptedKey,encryptedVoiceKey,...rest}=settings();return send(200,{...rest,hasKey:!!encryptedKey,aiRevision:'polish-v2'});}
     if(route==='/api/ai-instructions'&&req.method==='PUT'){
      const instructions=normalizeAIInstructions(body.instructions);

@@ -9,13 +9,15 @@ async function api(url,method='GET',data,options={}){if(appPhase==='closed')thro
 function toast(message,error=false){const t=$('#toast');t.textContent=message;t.style.background=error?'#913f36':'#234f73';t.style.display='block';clearTimeout(t.timer);t.timer=setTimeout(()=>t.style.display='none',6000);}
 function status(text,error=false){$('#save-status').textContent=text;$('#save-status').classList.toggle('error',error);}
 function changed(){if(appPhase==='closed')return;dirty++;if(route==='editor'){const r=report();r.status='draft';r.updated=new Date().toISOString();const review=$('#review-results');if(review)review.hidden=true;}status('Unsaved changes');clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveNow().catch(err=>toast(err.message,true)),700);}
-async function saveNow(){if(appPhase==='closed')return;clearTimeout(saveTimer);if(inFlight){await inFlight;return dirty>saved?saveNow():undefined;}if(dirty<=saved)return;inFlight=(async()=>{while(saved<dirty){const generation=dirty;status('Saving locally…');const result=await api('/api/state','PUT',{state:clone(state),revision});revision=result.revision;saved=generation;}status('✓ Saved locally');})().catch(err=>{status('Save failed · Please retry',true);throw err;}).finally(()=>{inFlight=null;});return inFlight;}
+function flushReportPhotoEdits(){if(typeof ReportPhotos!=='undefined')ReportPhotos.flushAll();}
+async function saveNow(){if(appPhase==='closed')return;clearTimeout(saveTimer);if(inFlight){await inFlight;return dirty>saved?saveNow():undefined;}flushReportPhotoEdits();if(dirty<=saved)return;inFlight=(async()=>{while(saved<dirty){flushReportPhotoEdits();const generation=dirty;status('Saving locally…');/* api serializes synchronously before fetch; no extra full-workspace clone is needed. */const result=await api('/api/state','PUT',{state,revision});revision=result.revision;saved=generation;}status('✓ Saved locally');})().catch(err=>{status('Save failed · Please retry',true);throw err;}).finally(()=>{inFlight=null;});return inFlight;}
 // Dialog drafts join the normal save queue, but never enter the live workspace
 // until the server accepts them. A failed request can therefore be cancelled.
 async function commitWorkspaceEdit(applyEdit){
  clearTimeout(saveTimer);
  while(inFlight)await inFlight;
  if(appPhase!=='open')throw Error('HomeKanban is closing. Reopen it from your desktop.');
+ flushReportPhotoEdits();
  const draft=clone(state),generation=dirty;applyEdit(draft);
  inFlight=(async()=>{
   status('Saving locally…');const result=await api('/api/state','PUT',{state:draft,revision});
@@ -587,7 +589,14 @@ document.addEventListener('change',ev=>{
 });
 document.addEventListener('click',async ev=>{if(appPhase!=='open')return;const b=ev.target.closest('button');if(!b)return;try{
  if(b.dataset.themeChoice){await selectSystemTheme(b.dataset.themeChoice);return;}
- if(b.dataset.nav){await saveNow();route=b.dataset.nav;currentId=null;render();return;}
+ if(b.dataset.nav){
+  await saveNow();
+  const resetLibrary=b.dataset.nav==='reports'&&b.closest('#nav');
+  if(resetLibrary){search='';if(typeof ReportDashboard!=='undefined')ReportDashboard.reset();}
+  route=b.dataset.nav;currentId=null;render();
+  if(resetLibrary){$('#main').scrollTop=0;window.scrollTo(0,0);}
+  return;
+ }
  if(b.dataset.section){await saveNow();sectionId=b.dataset.section;render();return;}
  if(b.dataset.sectionRating){if(toggleSectionRating(b.dataset.sectionId,b.dataset.sectionRating)){const focusId=b.id;render();document.getElementById(focusId)?.focus({preventScroll:true});}return;}
  if(b.dataset.rating){const i=reportItem(b.dataset.item);i.rating=i.rating===b.dataset.rating?'':b.dataset.rating;changed();render();return;}

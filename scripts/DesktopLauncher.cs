@@ -6,8 +6,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("HomeKanban")]
 [assembly: AssemblyProduct("HomeKanban")]
 [assembly: AssemblyDescription("HomeKanban desktop launcher")]
-[assembly: AssemblyVersion("0.18.1.0")]
-[assembly: AssemblyFileVersion("0.18.1.0")]
+[assembly: AssemblyVersion("0.18.99.0")]
+[assembly: AssemblyFileVersion("0.18.99.0")]
 class DesktopLauncher {
  [STAThread] static void Main() {
   try {
